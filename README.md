@@ -31,4 +31,6 @@ WASD เดิน, เมาส์เล็ง, คลิกซ้ายโจ�
 
 - `server.py` ไฟล์เว็บและตัวส่งต่อข้อมูลห้อง, `docs/` ตัวเกม (GitHub Pages ใช้โฟลเดอร์นี้)
 - `docs/js/sim.js` กติกาทั้งหมด ไม่ขึ้นกับภาพ, `content.js` ข้อมูลเกม, `puzzle.js` ปริศนา, `netview.js` ซิงก์ออนไลน์, `gfx/` ภาพ
-- `tests/` ชุดทดสอบ รันขณะ `server.py` เปิดอยู่: `rules.py`, `server_test.py`, `visual.py`, `online.py`, `soak.py`
+- `docs/models.bin` โมเดลทั้งหมด สร้างจากสคริปต์ Blender ใน `art/` (`heroes.py`, `monsters.py`, `props.py`) สั่งสร้างใหม่ด้วย `python art/build.py` ตั้งตัวแปร `BLENDER` เป็นที่อยู่ของ blender.exe ถ้าหาไม่เจอ ถ้าโหลดไฟล์นี้ไม่ได้ เกมจะใช้รูปทรงง่าย ๆ แทน
+- `docs/js/gfx/models.js` ตัวอ่านโมเดลและวัสดุ, `actors.js` ท่าทางตัวละคร, `arena.js` ฉาก
+- `tests/` ชุดทดสอบ รันขณะ `server.py` เปิดอยู่: `rules.py`, `server_test.py`, `visual.py`, `online.py`, `soak.py`, `black.py` (จอดำ), `lineup.py` (ภาพใกล้ของตัวละคร)
