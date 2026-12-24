@@ -319,6 +319,7 @@ clock.onmessage = () => {
   try { mouse.l = false; keys.clear(); advance(dt); for (const e of game.evs.splice(0)) if (e.t === 'over') { finish(e.o); break; } } catch (e) { console.error(e); }
 };
 
+await Promise.race([stage.load(), new Promise(r => setTimeout(r, 30000))]);
 menu();
 if (Q.has('join')) online();
 if (Q.has('bot')) startSolo({ seed: Q.get('seed') || 'demo' });
