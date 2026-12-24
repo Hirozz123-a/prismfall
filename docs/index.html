@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PRISMFALL</title>
+<!--relay-->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 29 27H3z' fill='%234fd8ff'/%3E%3Cpath d='M16 2 29 27H16z' fill='%23c86bff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="labels"></div>
+<div id="hud" hidden></div>
+<div id="screen"></div>
+<div id="fade"></div>
+<div id="boot"><b>PRISMFALL</b><span id="bootmsg">กำลังหลอมรวมแสง…</span></div>
+<script>
+addEventListener('error', function (e) {
+  var b = document.getElementById('boot');
+  if (b) document.getElementById('bootmsg').textContent = 'เปิดเกมไม่สำเร็จ ลองเช็กอินเทอร์เน็ตแล้วกดรีเฟรช (F5) ' + (e.message || '');
+}, true);
+</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
