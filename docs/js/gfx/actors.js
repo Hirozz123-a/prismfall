@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { lerpAng, clamp } from '../util.js';
 import { ENEMIES } from '../content.js';
+import { paint } from './models.js';
 
 let G = null;
 function geos(kit) {
@@ -19,7 +20,7 @@ class Actor {
   constructor(kit, body, glow, k = 2) {
     this.G = geos(kit); this.g = new THREE.Group(); this.root = new THREE.Group(); this.g.add(this.root);
     this.body = new THREE.MeshStandardMaterial({ color: body, metalness: 0.55, roughness: 0.42, envMapIntensity: 1.2 });
-    const rim = new THREE.Color(glow).lerp(new THREE.Color(1, 1, 1), 0.25).multiplyScalar(0.55); // Rim light keeps silhouettes readable on dark floors.
+    const rim = this.rim = new THREE.Color(glow).lerp(new THREE.Color(1, 1, 1), 0.25).multiplyScalar(0.55); // Rim light keeps silhouettes readable on dark floors.
     this.body.onBeforeCompile = s => { s.uniforms.rimC = { value: rim }; s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 rimC;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += rimC * pow(clamp(1. - dot(normal, normalize(vViewPosition)), 0., 1.), 2.6);'); };
     this.glow = new THREE.MeshStandardMaterial({ color: glow, emissive: glow, emissiveIntensity: k, roughness: 0.25, flatShading: true });
     this.base = new THREE.Color(body); this.glowK = k; this.flash = 0; this.t = Math.random() * 9; this.walk = 0; this.extra = [];
@@ -91,16 +92,92 @@ export class PlayerActor extends Actor {
   dispose() { this.cape.geometry.dispose(); super.dispose(); }
 }
 
+// Sculpted heroes: hair and outfit by weapon, cloth and glow in the player's own colour.
+const HERO = {
+  blade: { hair: 0x1f2740, cloth2: 0xb3bace, body: 0x171d2e }, bow: { hair: 0xc08a3c, cloth2: 0xb8ae98, body: 0x2b2a33, leather: 0x6b4028 },
+  staff: { hair: 0x9f8ad0, cloth2: 0xb6aecb, body: 0x2a2140, leather: 0x4a3040 }, hammer: { hair: 0xb8432a, body: 0x23222c, steel: 0xc6cedd, cloth2: 0xe5dccb },
+};
+export class HeroActor extends Actor {
+  constructor(kit, p) {
+    super(kit, 0xffffff, p.color, 2.2); this.body.dispose();
+    this.weapon = p.weapon; this.color = p.color; this.atk = 9; this.atkK = 0; this.a = p.a; this.down = 0;
+    const c = new THREE.Color(p.color), dye = c.clone().multiplyScalar(0.62), eye = c.clone().multiplyScalar(0.42);
+    this.body = paint(kit.models, { ...HERO[p.weapon], cloth: dye, iris: eye }, this.glow, c.clone().lerp(new THREE.Color(1, 1, 1), 0.35).multiplyScalar(0.5));
+    this.j = kit.models.build('hero_' + p.weapon, this.root, this.body); this.pose = {};
+    this.root.scale.setScalar(1.12); this.light = new THREE.PointLight(p.color, 6, 8, 1.8); this.light.position.y = 3.6; this.g.add(this.light);
+  }
+  attack(k = 0) { this.atk = 0; this.atkK = k; }
+  // Eases a joint toward an angle, so poses flow into each other.
+  to(n, x, y, z, k) { const j = this.j[n]; if (!j) return; const r = j.rotation; r.set(r.x + (x - r.x) * k, r.y + (y - r.y) * k, r.z + (z - r.z) * k); }
+  update(p, x, z, dt) {
+    this.t += dt; this.atk += dt; this.flash = Math.max(0, this.flash - dt * 5);
+    const vx = (x - this.g.position.x) / Math.max(dt, 1e-3), vz = (z - this.g.position.z) / Math.max(dt, 1e-3), sp = clamp(Math.hypot(vx, vz), 0, 22);
+    this.sp = (this.sp || 0) + (sp - (this.sp || 0)) * Math.min(1, dt * 12);
+    this.g.position.set(x, 0, z);
+    this.a = lerpAng(this.a, p.a, Math.min(1, dt * 22)); this.root.rotation.y = this.a;
+    const { torso, head } = this.j, run = clamp(this.sp / 7, 0, 1), dash = this.sp > 12 ? 1 : 0, at = this.atk, t = this.t, w = this.weapon;
+    const f = Math.sin(this.a) * vx + Math.cos(this.a) * vz, side = clamp((Math.cos(this.a) * vx - Math.sin(this.a) * vz) / 9, -1, 1) * run, back = f < -1 ? -1 : 1;
+    this.walk += dt * (3 + this.sp * 1.45) * back;
+    const s = Math.sin(this.walk), c = Math.cos(this.walk), k = Math.min(1, dt * 16), q = Math.min(1, dt * 45), idle = Math.sin(t * 2);
+    for (const [n, m] of [['L', 1], ['R', -1]]) {
+      this.to('leg' + n, dash ? (m > 0 ? -0.9 : 0.75) : s * m * 0.85 * run - 0.05, 0, m * (0.05 - 0.02 * run) * -1, dash ? k : Math.min(1, dt * 28));
+      this.to('shin' + n, dash ? (m > 0 ? 1.1 : 0.5) : 0.08 + (0.15 + Math.max(0, -c * m * back) * 1.15) * run, 0, 0, dash ? k : Math.min(1, dt * 28));
+    }
+    this.down += ((p.down ? 1 : 0) - this.down) * Math.min(1, dt * 7);
+    torso.position.y = 0.92 - run * 0.05 + Math.abs(c) * 0.06 * run + idle * 0.006 - dash * 0.12;
+    this.root.position.y = this.down * 0.18; this.root.rotation.z = this.down * 1.45;
+    // Right arm, elbow, weapon angle; then the free arm. 1.5 on the weapon means "in line with the arm".
+    let ra = [0.25 * s * run - 0.35, 0, 0.16], fa = -0.55, wp = 1.15, la = [-s * 0.75 * run - 0.05, 0, -0.2], fl = -0.3 - run * 0.6, tx = 0.14 * run + dash * 0.55, ty = s * 0.12 * run, kk = k;
+    if (w === 'bow') { wp = 0.15; }
+    else if (w === 'staff') { ra = [-0.75, 0, 0.12]; fa = -0.7; wp = 0.12; }
+    else if (w === 'hammer') { ra = [-0.45 + 0.12 * s * run, 0, 0.2]; fa = -1.0; wp = 0.35; }
+    if (w === 'blade' && at < 0.42) {
+      const e = 1 - Math.pow(1 - Math.min(1, at / 0.24), 3), d = this.atkK === 1 ? -1 : 1; kk = q; wp = 1.5; fa = -0.12;
+      if (this.atkK === 2) { ra = [-3.0 + e * 2.7, 0, 0.1]; tx += -0.15 + e * 0.5; } else { ra = [-1.45, 0, d * (1.5 - e * 2.9)]; ty = d * (0.65 - e * 1.25); }
+      la = [0.5, 0, -0.55];
+    } else if (w === 'bow' && at < 0.55) { kk = q; ra = [-1.52, 0, 0.05]; fa = 0; wp = 0; ty = -0.35; ra[1] = 0; la = [-1.45, 0, 0.35]; fl = at < 0.12 ? -0.4 : -1.7; }
+    else if (w === 'staff' && at < 0.4) { const e = Math.min(1, at / 0.1); kk = q; ra = [-1.1 - e * 0.45, 0, 0.05]; fa = -0.25; wp = 0.9 + e * 0.35; la = [-0.9, 0, -0.5]; fl = -0.6; ty = -0.25 * e; }
+    else if (w === 'hammer' && at < 0.6) { const e = at < 0.18 ? at / 0.18 : 1, h = clamp((at - 0.18) / 0.09, 0, 1); kk = q; ra = [-0.6 - e * 2.3 + h * 2.4, 0, 0.12]; la = [ra[0], 0, 0.25]; fa = fl = -0.2; wp = 1.45; tx += h ? 0.5 * h : -0.3 * e; }
+    this.to('armR', ...ra, kk); this.to('foreR', fa, 0, 0, kk); this.to('weapon', wp, 0, 0, kk);
+    this.to('armL', ...la, kk); this.to('foreL', fl, 0, 0, kk); this.to('torso', tx, ty, -side * 0.12, kk);
+    head.rotation.set(-torso.rotation.x * 0.7 + idle * 0.02, -torso.rotation.y * 0.8, 0);
+    this.to('padL', this.j.armL.rotation.x * 0.35, 0, Math.min(0, this.j.armL.rotation.z) * 0.4, 1); this.to('padR', this.j.armR.rotation.x * 0.35, 0, Math.max(0, this.j.armR.rotation.z) * 0.4, 1);
+    const wind = run * back + dash, l = Math.min(1, dt * 7);
+    this.to('tail', 0.04 + wind * 0.28 - tx * 0.6, 0, side * 0.2, l); this.to('cape', 0.1 + wind * 0.55, 0, side * 0.25, l); this.to('pony', 0.05 + wind * 0.5 + Math.abs(c) * 0.12 * run, 0, side * 0.3 + idle * 0.03, l);
+    const u = this.body.userData.u, inv = p.inv > 0.05 && !p.down ? 0.5 + 0.5 * Math.sin(t * 30) : 0; u.uT.value = t; u.uW.value = run + dash;
+    this.body.emissive.setRGB(this.flash + inv * 0.12, this.flash * 0.25 + inv * 0.16, this.flash * 0.25 + inv * 0.22);
+    this.glow.emissiveIntensity = this.down > 0.5 ? 0.3 : p.ult >= 100 ? 3 + Math.sin(t * 8) : 1.9;
+  }
+}
+export const makePlayer = (kit, p) => (kit.models ? new HeroActor(kit, p) : new PlayerActor(kit, p));
+
+// Enemy outfits. Glow follows EYE below.
+const LOOK = {
+  grunt: { flesh: 0x6a3040, cloth: 0x7a1f1a, steel: 0x8b8f9c }, wisp: { bone: 0xb8a88c, cloth: 0xc2451c, steel: 0xf0d9b0 }, archer: { cloth: 0x6a4a12, leather: 0x3a2a1c, steel: 0xa39a80 },
+  bomber: { dark: 0x241a1c, steel: 0x7d7480 }, charger: { fur: 0x4a2234, steel: 0x8f8a9e }, mage: { cloth: 0x4a2288, dark: 0x1a1230 }, knight: { steel: 0x8fa6c8, cloth: 0x1f4f8f, dark: 0x1a2030 },
+  turret: { rock: 0x6a5a78, dark: 0x221a30, steel: 0xb09ac0 }, summoner: { cloth: 0x2c5a26, dark: 0x141c18 },
+  boss0: { rock: 0x59706a, cloth: 0x3f8a3a, gold: 0xd0b060 }, boss1: { cloth: 0x4a86d8, cloth2: 0xa4b6d2, hair: 0xa9bfe0, skin: 0xcdbfcb, glass: 0x7fc0ee }, boss2: { dark: 0x2a1c1a, steel: 0x6e5a58, bone: 0x9c8868 }, boss3: { cloth: 0x7a3ac8, cloth2: 0xa79cc4, dark: 0x1a1030 },
+};
+const SPIN = { wisp: [3], bomber: [2.2], mage: [1.4], turret: [1.8, -1.5], summoner: [1.8], boss1: [0.9], boss2: [0.7], boss3: [0.7, -1.05, 1.4] };
+const HOVER = { wisp: 0.9, bomber: 0.75, mage: 0.25, summoner: 0.2, boss1: 0.35, boss2: 0.45, boss3: 0.5 };
+const RAISE = { archer: 0.2, mage: 0.45, summoner: 0.7 };  // How far the arms lift while winding up.
+
 const EYE = { grunt: 0xff4a3a, wisp: 0xffa040, archer: 0xffd23f, bomber: 0xff5a1f, charger: 0xff2f6a, mage: 0xb65cff, knight: 0x7fd4ff, turret: 0xff3fc0, summoner: 0x7dff6a, boss0: 0x3dffb8, boss1: 0x8fdcff, boss2: 0xff7a24, boss3: 0xe07bff };
 
 export class EnemyActor extends Actor {
   constructor(kit, e) {
     const boss = ENEMIES[e.k].boss;
     super(kit, e.k === 'boss1' ? 0x9fc4e6 : e.k === 'knight' ? 0x4b5a78 : e.k === 'boss2' ? 0x3a2220 : 0x241f33, EYE[e.k], boss ? 1.9 : 2.4);
-    this.k = e.k; this.legs = []; this.arms = []; this.spinners = []; this.a = e.a; this.born = 0; this.hover = 0;
-    this['b_' + e.k]();
+    this.k = e.k; this.legs = []; this.arms = []; this.spinners = []; this.a = e.a; this.born = 0; this.hover = 0; if (kit.models && boss) this.glowK = 1.15;
+    if (kit.models) this.sculpt(kit, e.k); else this['b_' + e.k]();
     this.size = e.r / ENEMIES[e.k].r; this.g.scale.setScalar(0.01);
-    if (e.el) { const c = { quick: 0x4fffe0, split: 0xffe04f, volatile: 0xff4f2f }[e.el], m = this.mat({ color: c, emissive: c, emissiveIntensity: 2.4 }); this.halo = this.m('ring', m, 0, 2.15, 0, 0.5, 0.5, 0.5, this.root, Math.PI / 2); for (let i = 0; i < 5; i++) this.m('cone5', m, Math.sin(i * 1.257) * 0.5, 2.28, Math.cos(i * 1.257) * 0.5, 0.07, 0.3, 0.07); }
+    if (e.el) { const c = { quick: 0x4fffe0, split: 0xffe04f, volatile: 0xff4f2f }[e.el], m = this.mat({ color: c, emissive: c, emissiveIntensity: 2.4 }); const y = this.top ? this.top + 0.2 : 2.15; this.halo = this.m('ring', m, 0, y, 0, 0.5, 0.5, 0.5, this.root, Math.PI / 2); for (let i = 0; i < 5; i++) this.m('cone5', m, Math.sin(i * 1.257) * 0.5, y + 0.13, Math.cos(i * 1.257) * 0.5, 0.07, 0.3, 0.07); }
+  }
+  sculpt(kit, k) {
+    const j = kit.models.build(k, this.root, (this.body.dispose(), this.body = paint(kit.models, LOOK[k], this.glow, this.rim)));
+    this.base.set(0xffffff); this.hover = HOVER[k] || 0; this.top = kit.models.height(k); this.raise = RAISE[k]; this.wings = k === 'boss1' || k === 'boss3';
+    for (const n in j) { if (n.startsWith('leg')) this.legs.push(j[n]); else if (/^arm[^S]/.test(n)) this.arms.push(j[n]); else if (n.startsWith('spin')) this.spinners.push([j[n], SPIN[k][+n[4]]]); }
+    if (j.core) { this.core = j.core; this.coreK = 1; }
   }
   eyes(y, z, d, s, parent = this.root) { for (const k of [-1, 1]) this.m('ball', this.glow, k * d, y, z, s, s * 0.7, s * 0.6, parent); }
   leg(x, y, z, s, len) { const l = this.pivot(x, y, z); this.m('cap', this.body, 0, -len / 2, 0, s, len * 0.45, s, l); this.legs.push(l); return l; }
@@ -165,10 +242,11 @@ export class EnemyActor extends Actor {
     this.legs.forEach((l, i) => { l.rotation.x = Math.sin(this.walk + (i % 2 ? Math.PI : 0) + (i > 1 ? 1.6 : 0)) * clamp(this.sp / 4, 0, 1) * 0.8; });
     const wind = e.st === 'wind' || e.st === 'dash';
     this.w = (this.w || 0) + ((wind ? 1 : 0) - (this.w || 0)) * Math.min(1, d * 9);
-    this.arms.forEach((a, i) => { a.rotation.x = Math.sin(this.t * 2 + i * 2) * 0.12 - this.w * (boss ? 1.5 : 1.1); if (this.k === 'boss1') a.rotation.y = (i ? 1 : -1) * Math.sin(this.t * 2.4) * 0.3; });
+    if (this.wings) this.arms.forEach((a, i) => { const s = i ? 1 : -1, f = Math.sin(this.t * 2.4); a.rotation.set(0.1 - this.w * 0.2, s * (0.25 + f * 0.18 - this.w * 0.35), s * (f * 0.1 + this.w * 0.35)); });
+    else this.arms.forEach((a, i) => { a.rotation.x = Math.sin(this.t * 2 + i * 2) * 0.12 - this.w * (this.raise ?? (boss ? 1.5 : 1.1)); if (this.k === 'boss1') a.rotation.y = (i ? 1 : -1) * Math.sin(this.t * 2.4) * 0.3; });
     for (const [s, v] of this.spinners) s.rotation.y += d * v * (1 + this.w * 2.5);
-    if (this.core) this.core.rotation.x += d;
-    if (this.core && this.k === 'bomber') this.core.scale.setScalar(0.36 * (1 + this.w * (0.35 + 0.35 * Math.sin(this.t * 40))));
+    if (this.core) this.core.rotation[this.coreK ? 'y' : 'x'] += d;
+    if (this.core && this.k === 'bomber') this.core.scale.setScalar((this.coreK || 0.36) * (1 + this.w * (0.35 + 0.35 * Math.sin(this.t * 40))));
     this.root.position.y = this.hover + (this.hover ? Math.sin(this.t * 2.6) * 0.12 : Math.abs(Math.sin(this.walk)) * 0.05) - (e.st === 'stun' ? 0.3 : 0);
     this.root.rotation.x = e.st === 'dash' ? 0.25 : e.st === 'stun' ? 0.35 : -this.w * 0.16;
     if (this.halo) this.halo.rotation.z += dt * 2;

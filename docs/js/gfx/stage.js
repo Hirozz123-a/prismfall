@@ -10,7 +10,8 @@ import { BIOMES, ENEMIES } from '../content.js';
 import { orbitPos } from '../sim.js';
 import { clamp } from '../util.js';
 import { Kit, Arena } from './arena.js';
-import { PlayerActor, EnemyActor } from './actors.js';
+import { makePlayer, EnemyActor } from './actors.js';
+import { Models } from './models.js';
 import { Fx } from './fx.js';
 
 const Grade = {
@@ -57,6 +58,11 @@ export class Stage {
     this.onResize = () => { this.stale = true; }; addEventListener('resize', this.onResize);
     // The browser can take the GPU away (driver reset, sleep). Rebuild what lived only on the GPU.
     canvas.addEventListener('webglcontextrestored', () => { this.envs = []; if (this.arena) this.arena.uid = NaN; this.setQuality(this.q); });
+  }
+
+  // The game also works without the sculpted models, with simpler built-in shapes.
+  async load() {
+    for (let i = 0; i < 2 && !this.kit.models; i++) try { this.kit.models = await Models.load(new URL('../../models.bin', import.meta.url)); } catch (e) { console.warn('models not loaded', e); }
   }
 
   setQuality(q) {
@@ -114,8 +120,14 @@ export class Stage {
     const b = BIOMES[room.biome];
     this.scene.environment = this.env(room.biome); this.scene.environmentIntensity = 0.75;
     this.scene.fog = new THREE.FogExp2(b.fog, 0.0125);
+    if (this.kit.models && !this.warm) this.warmUp();
     this.sun.color.set(b.light); this.hemi.color.set(b.light); this.hemi.groundColor.set(b.accent).multiplyScalar(0.35);
     this.grade.uniforms.tint.value.set(b.light); this.snap = true;
+  }
+  // Sends every enemy to the GPU behind the loading screen, so the first fight does not stutter.
+  warmUp() {
+    this.warm = true; const all = Object.keys(ENEMIES).map((k, i) => { const a = new EnemyActor(this.kit, { k, a: 0, r: ENEMIES[k].r, st: 'move', el: i ? 0 : 'quick', shield: i === 1 }); a.update({ k, a: 0, st: 'move', shield: i === 1 }, 0, 0, 1); a.g.traverse(o => { o.frustumCulled = false; }); this.scene.add(a.g); return a; });
+    this.cam.position.set(0, 20, 14); this.cam.lookAt(0, 0, 0); this.render(0.001); for (const a of all) a.dispose();
   }
   clearActors() { for (const m of [this.players, this.enemies]) { for (const a of m.values()) a.dispose(); m.clear(); } for (const o of this.orbs) o.removeFromParent(); this.orbs = []; }
 
@@ -131,7 +143,7 @@ export class Stage {
     for (const p of view.players.values()) {
       let a = this.players.get(p.id);
       if (a && (a.weapon !== p.weapon || a.color !== p.color)) { a.dispose(); this.players.delete(p.id); a = null; }
-      if (!a) { if (!p.weapon) continue; a = new PlayerActor(this.kit, p); this.players.set(p.id, a); this.scene.add(a.g); }
+      if (!a) { if (!p.weapon) continue; a = makePlayer(this.kit, p); this.players.set(p.id, a); this.scene.add(a.g); }
       const [x, z] = pos(p); a.update(p, x, z, dt); a.vx = x; a.vz = z;
       if (p.dashT > 0) this.fx.p(x + (Math.random() - 0.5) * 0.6, 0.4 + Math.random() * 1.2, z + (Math.random() - 0.5) * 0.6, 0, 0.3, 0, p.color, 0.7, 0.35);
     }
@@ -181,7 +193,7 @@ export class Stage {
     this.focus.x += (x - this.focus.x) * k; this.focus.z += (z - this.focus.z) * k;
     this.shake = Math.max(0, this.shake - dt * 2.4); const s = this.shake * this.shake * 0.9, t = this.t * 38;
     const wide = clamp(1.6 / this.cam.aspect, 1, 1.5) * this.zoom;
-    this.cam.position.set(this.focus.x + Math.sin(t) * s, 19.5 * wide + Math.sin(t * 1.3 + 1) * s, this.focus.z + 14.2 * wide + Math.cos(t * 1.1) * s);
+    this.cam.position.set(this.focus.x + Math.sin(t) * s, 18 * wide + Math.sin(t * 1.3 + 1) * s, this.focus.z + 13.1 * wide + Math.cos(t * 1.1) * s);
     this.cam.lookAt(this.focus.x + Math.sin(t) * s, 0.4, this.focus.z - 0.6);
   }
   orbitCam(dt, x = 0, z = 0) { // Title screen.
