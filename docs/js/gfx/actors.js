@@ -20,7 +20,7 @@ class Actor {
     this.G = geos(kit); this.g = new THREE.Group(); this.root = new THREE.Group(); this.g.add(this.root);
     this.body = new THREE.MeshStandardMaterial({ color: body, metalness: 0.55, roughness: 0.42, envMapIntensity: 1.2 });
     const rim = new THREE.Color(glow).lerp(new THREE.Color(1, 1, 1), 0.25).multiplyScalar(0.55); // Rim light keeps silhouettes readable on dark floors.
-    this.body.onBeforeCompile = s => { s.uniforms.rimC = { value: rim }; s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 rimC;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += rimC * pow(1. - saturate(dot(normal, normalize(vViewPosition))), 2.6);'); };
+    this.body.onBeforeCompile = s => { s.uniforms.rimC = { value: rim }; s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 rimC;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += rimC * pow(clamp(1. - dot(normal, normalize(vViewPosition)), 0., 1.), 2.6);'); };
     this.glow = new THREE.MeshStandardMaterial({ color: glow, emissive: glow, emissiveIntensity: k, roughness: 0.25, flatShading: true });
     this.base = new THREE.Color(body); this.glowK = k; this.flash = 0; this.t = Math.random() * 9; this.walk = 0; this.extra = [];
   }

@@ -26,6 +26,16 @@ const Grade = {
       c+=(h(u)-.5)*.022;gl_FragColor=vec4(c,1.);}`,
 };
 
+// One broken (NaN or infinite) pixel would be spread over the whole screen by bloom and turn it black.
+const Clean = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader: `uniform sampler2D tDiffuse;varying vec2 u;
+    // Tests the bits, because shader compilers remove isnan().
+    float f(float v){return (floatBitsToUint(v)&0x7f800000u)==0x7f800000u?0.:clamp(v,0.,60.);}
+    void main(){vec4 c=texture2D(tDiffuse,u);gl_FragColor=vec4(f(c.r),f(c.g),f(c.b),1.);}`,
+};
+
 export class Stage {
   constructor(canvas, quality = 'high') {
     this.r = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -43,7 +53,10 @@ export class Stage {
     this.ray = new THREE.Raycaster(); this.ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.9); this.shakeOn = 1; this.frames = []; this.scale = 1;
     this.orbMat = new THREE.MeshBasicMaterial({ fog: false, color: new THREE.Color(0xffd98a).multiplyScalar(2) }); this.heartMat = new THREE.MeshBasicMaterial({ fog: false, color: new THREE.Color(0xff4f7a).multiplyScalar(2) });
     this.setQuality(quality);
-    this.onResize = () => this.resize(); addEventListener('resize', this.onResize);
+    // Resizing wipes the canvas, so it waits for the next render instead of showing an empty frame.
+    this.onResize = () => { this.stale = true; }; addEventListener('resize', this.onResize);
+    // The browser can take the GPU away (driver reset, sleep). Rebuild what lived only on the GPU.
+    canvas.addEventListener('webglcontextrestored', () => { this.envs = []; if (this.arena) this.arena.uid = NaN; this.setQuality(this.q); });
   }
 
   setQuality(q) {
@@ -65,11 +78,12 @@ export class Stage {
     }
     this.bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), lo ? 0.4 : 0.55, 0.65, 0.92);
     this.grade = new ShaderPass(Grade);
-    this.passes.push(this.bloom, new OutputPass(), this.grade);
+    this.passes.push(new ShaderPass(Clean), this.bloom, new OutputPass(), this.grade);
     for (const p of this.passes) this.composer.addPass(p);
     this.resize();
   }
   resize() {
+    this.stale = false;
     const w = Math.max(2, innerWidth), h = Math.max(2, innerHeight), pr = Math.min(devicePixelRatio || 1, this.q === 'high' ? 1.5 : 1) * this.scale;
     this.r.setPixelRatio(pr); this.r.setSize(w, h, false); this.composer.setPixelRatio(pr); this.composer.setSize(w, h);
     this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); this.fx.pm.uniforms.px.value = h * pr / (2 * Math.tan((this.cam.fov * Math.PI) / 360));
@@ -79,7 +93,7 @@ export class Stage {
     if (dt > 0.2) return;
     this.frames.push(dt); if (this.frames.length < 120) return;
     const avg = this.frames.sort((a, b) => a - b)[60]; this.frames = [];
-    if (avg > 0.0215 && this.scale > 0.55) { this.scale *= 0.85; this.resize(); }
+    if (avg > 0.0215 && this.scale > 0.55) { this.scale *= 0.85; this.stale = true; }
   }
 
   env(i) { // Image-based lighting rendered from the biome's own sky.
@@ -221,6 +235,7 @@ export class Stage {
   }
 
   render(dt) {
+    if (this.stale) this.resize();
     this.fx.update(dt);
     this.hurt = Math.max(0, this.hurt - dt * 2.6); this.ab = Math.max(0, this.ab - dt * 2.5);
     const u = this.grade.uniforms; u.t.value = this.t % 100; u.hurt.value = this.hurt; u.ab.value = this.ab; u.slow.value = this.slowV;

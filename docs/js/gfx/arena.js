@@ -5,6 +5,10 @@ import { RNG } from '../util.js';
 import { BIOMES, ROOM_TYPES } from '../content.js';
 import { stoneTextures, glowTexture, runeTexture, glyphTexture, GLYPHS } from './textures.js';
 
+// Flat-shaded faces seen edge-on have no usable derivative; normalizing that gives broken (NaN) pixels.
+THREE.ShaderChunk.normal_fragment_begin = THREE.ShaderChunk.normal_fragment_begin.replace('vec3 normal = normalize( cross( fdx, fdy ) );',
+  'vec3 fcr = cross( fdx * 1e4, fdy * 1e4 ); float fcl = dot( fcr, fcr ); vec3 normal = fcl > 1e-12 ? fcr * inversesqrt( fcl ) : vec3( 0., 0., 1. );');
+
 const NOISE = `
 float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
@@ -164,7 +168,7 @@ export class Arena {
       vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
       fragmentShader: NOISE + `uniform vec3 a,m,h,g;uniform float t;varying vec3 d;void main(){vec3 n=normalize(d);
         vec2 p=n.xz/(abs(n.y)+.35);float f=fbm(p*1.7+t*.006),f2=fbm(p*3.4-t*.01+f*2.);
-        vec3 c=mix(m,a,smoothstep(-.45,.7,n.y));c=mix(c,h,smoothstep(.42,.85,f)*.75);c+=g*pow(f2,4.)*.55*smoothstep(.35,.8,f);
+        vec3 c=mix(m,a,smoothstep(-.45,.7,n.y));c=mix(c,h,smoothstep(.42,.85,f)*.75);c+=g*pow(max(f2,0.),4.)*.55*smoothstep(.35,.8,f);
         vec2 q=n.xz/(abs(n.y)+.2)*60.;vec2 i=floor(q);float s=step(.985,h21(i))*smoothstep(.35,.0,length(fract(q)-.5));
         c+=s*(.5+.5*sin(t*2.+h21(i)*40.))*.9;gl_FragColor=vec4(c,1.);
         #include <colorspace_fragment>
@@ -176,7 +180,7 @@ export class Arena {
       uniforms: { m: { value: m }, g: { value: new THREE.Color(b.accent) }, t: { value: 0 }, k: { value: b === BIOMES[2] ? 1.5 : 0.32 } },
       vertexShader: 'varying vec2 p;void main(){p=(modelMatrix*vec4(position,1.)).xz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
       fragmentShader: NOISE + `uniform vec3 m,g;uniform float t,k;varying vec2 p;void main(){vec2 q=p*.035;float f=fbm(q+vec2(t*.02,t*.013)),v=fbm(q*2.6+f*2.4-t*.03);
-        float e=smoothstep(120.,30.,length(p));float r=pow(1.-abs(v*2.-1.),9.);
+        float e=smoothstep(120.,30.,length(p));float r=pow(clamp(1.-abs(v*2.-1.),0.,1.),9.);
         gl_FragColor=vec4(m*(.35+f*1.5)+g*r*k*(.3+f),e*(.55+.45*f));}`,
     }));
     const c = new THREE.Mesh(this.kit.plane, this.cloudMat); c.position.y = -17; c.scale.setScalar(260); this.fx.add(c);
@@ -283,8 +287,8 @@ export class Arena {
       const mt = this.keep(new THREE.ShaderMaterial({
         transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { c: { value: c }, t: { value: 0 } },
         vertexShader: 'varying vec2 u;void main(){u=uv*2.-1.;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-        fragmentShader: NOISE + `uniform vec3 c;uniform float t;varying vec2 u;void main(){float r=length(u*vec2(1.,.9)),a=atan(u.y,u.x);float s=fbm(vec2(a*1.6+r*4.-t*1.2,r*3.-t*.7));
-          float e=smoothstep(1.,.82,r);float rim=smoothstep(.62,.9,r)*e;gl_FragColor=vec4(c*(s*1.1+rim*2.2)+vec3(1.)*pow(s,5.)*1.5,e*(.72+rim));}`,
+        fragmentShader: NOISE + `uniform vec3 c;uniform float t;varying vec2 u;void main(){float r=length(u*vec2(1.,.9)),a=r>1e-4?atan(u.y,u.x):0.;float s=fbm(vec2(a*1.6+r*4.-t*1.2,r*3.-t*.7));
+          float e=smoothstep(1.,.82,r);float rim=smoothstep(.62,.9,r)*e;gl_FragColor=vec4(c*(s*1.1+rim*2.2)+vec3(1.)*pow(max(s,0.),5.)*1.5,e*(.72+rim));}`,
       }));
       const disc = new THREE.Mesh(this.keep(new THREE.PlaneGeometry(2.7, 3.2)), mt); disc.position.y = 1.65; g.add(disc);
       const gl = new THREE.Mesh(this.kit.plane, this.glowMat(c, 0.9, 0.8)); gl.position.set(p.x, 0.06, p.z + 0.6); gl.scale.set(5.5, 1, 5); this.fx.add(gl);
